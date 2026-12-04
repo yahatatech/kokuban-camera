@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 
-const APP_VER = '35';
+const APP_VER = '36';
 const $ = id => document.getElementById(id);
 function h(tag, props, ...kids){
   const e = document.createElement(tag);
@@ -558,18 +558,9 @@ async function openCamera(){
   camLayout(); updateCamInfo();
   await startStream();
 }
-// カメラを閉じても、しばらくは映像を止めずに取っておく。iPhone のホーム画面のアプリは、映像を止めて開き直すたびに
-// 「カメラへのアクセスを求めています」を出すので、すぐ開き直す時に聞かれないようにする（版35・本人「出ないようにできる？」）
-const CAM_KEEP_MS = 3 * 60 * 1000;
-let camKeepTimer = 0;
-const streamLive = () => !!(cam.stream && cam.stream.getVideoTracks().some(t => t.readyState === 'live'));
 async function startStream(resume){
   try {
-    clearTimeout(camKeepTimer);
-    if (!streamLive()) {
-      stopStream();
-      cam.stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 4032}, height: {ideal: 3024}, aspectRatio: {ideal: 4 / 3}}});
-    }
+    cam.stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 4032}, height: {ideal: 3024}, aspectRatio: {ideal: 4 / 3}}});
     const v = $('video'); v.srcObject = cam.stream; await v.play().catch(() => {});
     await new Promise(r => { if (v.videoWidth) r(); else v.onloadedmetadata = () => r(); setTimeout(r, 3000); });
     cam.track = cam.stream.getVideoTracks()[0];
@@ -578,7 +569,6 @@ async function startStream(resume){
     cam.zmin = cam.hw ? Math.max(1, caps.zoom.min || 1) : 1;
     cam.zmax = cam.hw ? Math.min(10, caps.zoom.max) : 4;
     cam.zoom = cam.zmin;
-    if (cam.hw) cam.track.applyConstraints({advanced: [{zoom: cam.zmin}]}).catch(() => {});   // 取っておいた映像は前の拡大のままなので戻す
     cam.torch = !!caps.torch; cam.torchOn = false;
     $('torchBtn').hidden = !cam.torch; $('torchBtn').setAttribute('aria-pressed', 'false');
     renderZooms();
@@ -590,13 +580,9 @@ async function startStream(resume){
     $('camFile').click();
   }
 }
-function stopStream(){ clearTimeout(camKeepTimer); if (cam.stream) { cam.stream.getTracks().forEach(t => t.stop()); cam.stream = null; cam.track = null; } $('video').srcObject = null; }
+function stopStream(){ if (cam.stream) { cam.stream.getTracks().forEach(t => t.stop()); cam.stream = null; cam.track = null; } $('video').srcObject = null; }
 function closeCamera(){
-  // ライトは消し、映像は CAM_KEEP_MS だけ取っておく（その間に開き直せば聞かれない）
-  if (cam.torchOn && cam.track) { cam.torchOn = false; cam.track.applyConstraints({advanced: [{torch: false}]}).catch(() => {}); }
-  clearTimeout(camKeepTimer);
-  if (streamLive()) camKeepTimer = setTimeout(stopStream, CAM_KEEP_MS); else stopStream();
-  stopMotion(); cam.on = false;
+  stopStream(); stopMotion(); cam.on = false;
   $('camSheet').hidden = true;
   hide($('camScreen'));
   renderHome();
@@ -1729,7 +1715,7 @@ function wire(){
   if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => [100, 350, 800].forEach(ms => setTimeout(relayout, ms)));
   if (window.ResizeObserver) new ResizeObserver(relayout).observe($('vf'));
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { stopStream(); }   // ほかのアプリに移ったら、取っておいた映像も止める
+    if (document.hidden) { if (cam.on) stopStream(); }
     else { if (cam.on && !cam.stream) startStream(true); checkUpdate(); }
   });
   window.addEventListener('beforeunload', e => { if (pend.length) { e.preventDefault(); e.returnValue = ''; } });
